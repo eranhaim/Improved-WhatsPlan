@@ -1,0 +1,11 @@
+whatsapp-api-client-python
+langchain
+langchain-openai
+langchain-mongodb
+langchain-community
+langgraph-checkpoint-mongodb
+faiss-cpu
+pymongo
+pydantic
+python-dotenv
+python-dateutil
