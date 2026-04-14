@@ -3,11 +3,16 @@ from typing import Optional
 
 from langchain_core.tools import tool
 
+from context import current_user_id
 from services import event_service
-from services import notification_service
+from services.notification_service import notify_user
 from agent import vectorstore
 
 logger = logging.getLogger(__name__)
+
+
+def _uid() -> str:
+    return current_user_id.get()
 
 
 @tool
@@ -31,6 +36,7 @@ def create_pending_event(
         description: Optional description of the event.
         participants: Optional comma-separated phone numbers of participants.
     """
+    uid = _uid()
     participant_list = (
         [p.strip() for p in participants.split(",") if p.strip()]
         if participants
@@ -46,14 +52,14 @@ def create_pending_event(
         "proposed_by": proposed_by,
         "status": "pending",
     }
-    event_id = event_service.create_event(event_data)
+    event_id = event_service.create_event(uid, event_data)
 
-    all_events = event_service.get_all_active_events()
-    vectorstore.rebuild_vectorstore(all_events)
+    all_events = event_service.get_all_active_events(uid)
+    vectorstore.rebuild_vectorstore(uid, all_events)
 
     logger.info(
-        "EVENT CREATED (pending) | id: %s | title: '%s' | date: %s | proposed_by: %s",
-        event_id, title, date, proposed_by,
+        "EVENT CREATED (pending) | user: %s | id: %s | title: '%s' | date: %s",
+        uid, event_id, title, date,
     )
     return f"Pending event created — ID: {event_id}"
 
@@ -65,24 +71,23 @@ def confirm_event(event_id: str) -> str:
     Args:
         event_id: The MongoDB ObjectId string of the event to confirm.
     """
-    event = event_service.get_event_by_id(event_id)
+    uid = _uid()
+    event = event_service.get_event_by_id(uid, event_id)
     if not event:
         return f"Event {event_id} not found."
     if event["status"] != "pending":
         return f"Event {event_id} is already {event['status']}."
 
-    event_service.update_event_status(event_id, "confirmed")
+    event_service.update_event_status(uid, event_id, "confirmed")
 
-    all_events = event_service.get_all_active_events()
-    vectorstore.rebuild_vectorstore(all_events)
+    all_events = event_service.get_all_active_events(uid)
+    vectorstore.rebuild_vectorstore(uid, all_events)
 
     logger.info(
-        "EVENT CONFIRMED | id: %s | title: '%s' | date: %s",
-        event_id, event["title"], event["date"],
+        "EVENT CONFIRMED | user: %s | id: %s | title: '%s'",
+        uid, event_id, event["title"],
     )
-    return (
-        f"Event '{event['title']}' on {event['date']} confirmed successfully."
-    )
+    return f"Event '{event['title']}' on {event['date']} confirmed successfully."
 
 
 @tool
@@ -92,22 +97,21 @@ def cancel_event(event_id: str) -> str:
     Args:
         event_id: The MongoDB ObjectId string of the event to cancel.
     """
-    event = event_service.get_event_by_id(event_id)
+    uid = _uid()
+    event = event_service.get_event_by_id(uid, event_id)
     if not event:
         return f"Event {event_id} not found."
 
-    event_service.update_event_status(event_id, "cancelled")
-    event_service.delete_pending_cancellation(event_id)
+    event_service.update_event_status(uid, event_id, "cancelled")
+    event_service.delete_pending_cancellation(uid, event_id)
 
-    all_events = event_service.get_all_active_events()
-    vectorstore.rebuild_vectorstore(all_events)
+    all_events = event_service.get_all_active_events(uid)
+    vectorstore.rebuild_vectorstore(uid, all_events)
 
-    notification_service.notify_user(
-        f"Event '{event['title']}' on {event['date']} has been cancelled."
-    )
+    notify_user(uid, f"Event '{event['title']}' on {event['date']} has been cancelled.")
     logger.info(
-        "EVENT CANCELLED | id: %s | title: '%s' | date: %s",
-        event_id, event["title"], event["date"],
+        "EVENT CANCELLED | user: %s | id: %s | title: '%s'",
+        uid, event_id, event["title"],
     )
     return f"Event '{event['title']}' on {event['date']} has been cancelled."
 
@@ -119,7 +123,8 @@ def get_pending_events(chat_id: str) -> str:
     Args:
         chat_id: The WhatsApp chat ID to look up pending events for.
     """
-    events = event_service.get_pending_events_for_chat(chat_id)
+    uid = _uid()
+    events = event_service.get_pending_events_for_chat(uid, chat_id)
     if not events:
         return "No pending events for this chat."
 
@@ -141,7 +146,8 @@ def get_schedule(start_date: str, end_date: str) -> str:
         start_date: Start of range in YYYY-MM-DD format.
         end_date: End of range in YYYY-MM-DD format.
     """
-    events = event_service.get_events_by_date_range(start_date, end_date)
+    uid = _uid()
+    events = event_service.get_events_by_date_range(uid, start_date, end_date)
     if not events:
         return f"No confirmed events between {start_date} and {end_date}."
 
@@ -162,7 +168,8 @@ def search_events(query: str) -> str:
     Args:
         query: Natural language search query.
     """
-    results = vectorstore.search(query, k=5)
+    uid = _uid()
+    results = vectorstore.search(uid, query, k=5)
     if not results:
         return "No matching events found."
 
@@ -175,7 +182,7 @@ def search_events(query: str) -> str:
 
 
 @tool
-def notify_user(message: str) -> str:
+def notify_user_tool(message: str) -> str:
     """Send a WhatsApp notification to the user's self-chat.
     Use for event confirmations and general updates (NOT for cancellation requests
     -- use request_cancellation_confirmation for those).
@@ -183,7 +190,8 @@ def notify_user(message: str) -> str:
     Args:
         message: The notification message to send.
     """
-    notification_service.notify_user(message)
+    uid = _uid()
+    notify_user(uid, message)
     return f"User notified: {message}"
 
 
@@ -204,13 +212,14 @@ def request_cancellation_confirmation(
         date: Date of the event in YYYY-MM-DD format.
         reason: Why cancellation was detected (e.g. "David said he can't make it").
     """
-    event_service.store_pending_cancellation(event_id, event_title, date, reason)
+    uid = _uid()
+    event_service.store_pending_cancellation(uid, event_id, event_title, date, reason)
 
     message = (
         f"It looks like '{event_title}' on {date} may need to be cancelled "
         f"({reason}). Should I cancel it? (Event ID: {event_id})"
     )
-    notification_service.notify_user(message)
+    notify_user(uid, message)
     return f"Cancellation confirmation requested for event {event_id}."
 
 
@@ -220,7 +229,8 @@ def get_pending_cancellations() -> str:
     Use this in self-chat when the user seems to be responding to a cancellation
     request (e.g. replies 'yes', 'go ahead', 'cancel it').
     """
-    items = event_service.get_all_pending_cancellations()
+    uid = _uid()
+    items = event_service.get_all_pending_cancellations(uid)
     if not items:
         return "No cancellations are currently awaiting confirmation."
 

@@ -11,6 +11,7 @@ class EventStatus(str, Enum):
 
 
 class Event(BaseModel):
+    user_id: str
     title: str
     description: Optional[str] = None
     date: str

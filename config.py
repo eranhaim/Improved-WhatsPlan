@@ -3,10 +3,10 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-GREENAPI_ID_INSTANCE = os.getenv("GREENAPI_ID_INSTANCE")
-GREENAPI_API_TOKEN = os.getenv("GREENAPI_API_TOKEN")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
 MONGODB_DB_NAME = os.getenv("MONGODB_DB_NAME", "whatsapp_schedule")
-USER_PHONE_NUMBER = os.getenv("USER_PHONE_NUMBER")
+NEONIZE_DB_PATH = os.getenv("NEONIZE_DB_PATH", "neonize_sessions.db")
 FAISS_INDEX_PATH = os.getenv("FAISS_INDEX_PATH", "faiss_index")
+WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0")
+WEB_PORT = int(os.getenv("WEB_PORT", "8000"))

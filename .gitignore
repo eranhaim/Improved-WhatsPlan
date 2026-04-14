@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 faiss_index/
+sessions/
+neonize_sessions.db
 .venv/
 venv/
 *.egg-info/

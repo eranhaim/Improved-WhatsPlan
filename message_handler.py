@@ -1,93 +1,63 @@
-import logging
+from __future__ import annotations
 
-from config import USER_PHONE_NUMBER
+import logging
+from typing import TYPE_CHECKING
+
+from neonize.events import MessageEv
+
 from agent.scheduler_agent import process_message
-from services.greenapi_service import send_message
-from services.notification_service import BOT_PREFIX
+from services.whatsapp_service import send_message
+
+if TYPE_CHECKING:
+    from neonize.client import NewClient
 
 logger = logging.getLogger(__name__)
 
-
-def _is_group_chat(chat_id: str) -> bool:
-    return chat_id.endswith("@g.us")
+BOT_PREFIX = "\U0001f916 "
 
 
-def _get_self_chat_id() -> str:
-    return f"{USER_PHONE_NUMBER}@c.us"
+def handle_neonize_message(
+    user_id: str, client: NewClient, event: MessageEv
+) -> None:
+    info = event.Info
 
-
-def handle_notification(type_webhook: str, body: dict) -> None:
-    """GreenAPI notification callback.
-
-    Only processes text messages from personal chats.
-    Skips API-sent messages to avoid feedback loops.
-    """
-    logger.info("RAW NOTIFICATION received | typeWebhook: %s", type_webhook)
-
-    if type_webhook not in (
-        "incomingMessageReceived",
-        "outgoingMessageReceived",
-    ):
-        logger.info("SKIPPED | typeWebhook '%s' is not a message type we handle", type_webhook)
+    if info.MessageSource.IsGroup:
         return
 
+    msg = event.Message
+    text = msg.conversation or ""
+    if not text and msg.extendedTextMessage:
+        text = msg.extendedTextMessage.text or ""
+    if not text.strip():
+        return
+
+    if text.startswith(BOT_PREFIX):
+        return
+
+    is_from_me = info.MessageSource.IsFromMe
+    sender_jid = info.MessageSource.Sender
+    chat_jid = info.MessageSource.Chat
+
+    direction = "outgoing" if is_from_me else "incoming"
+    chat_id = str(chat_jid.User)
+    sender = str(sender_jid.User)
+
+    is_self_chat = chat_id == user_id
+
+    chat_label = "SELF-CHAT" if is_self_chat else f"chat {chat_id}"
+    logger.info("=" * 60)
+    logger.info(
+        "NEW MESSAGE | user: %s | %s | direction: %s | sender: %s",
+        user_id, chat_label, direction, sender,
+    )
+    logger.info("Message text: %s", text)
+    logger.info("=" * 60)
+
     try:
-        sender_data = body.get("senderData", {})
-        message_data = body.get("messageData", {})
-
-        chat_id = sender_data.get("chatId", "")
-        sender = sender_data.get("sender", "")
-
-        if _is_group_chat(chat_id):
-            logger.info("SKIPPED | group chat: %s", chat_id)
-            return
-
-        msg_type = message_data.get("typeMessage", "")
-        logger.info(
-            "MESSAGE TYPE: %s | chat: %s | sender: %s",
-            msg_type, chat_id, sender,
-        )
-
-        text = ""
-        if msg_type == "textMessage":
-            text = message_data.get("textMessageData", {}).get(
-                "textMessage", ""
-            )
-        elif msg_type == "extendedTextMessage":
-            text = message_data.get("extendedTextMessageData", {}).get(
-                "text", ""
-            )
-        else:
-            logger.info(
-                "SKIPPED | unsupported message type '%s' (only textMessage and "
-                "extendedTextMessage are handled)", msg_type,
-            )
-            return
-
-        if not text.strip():
-            logger.info("SKIPPED | empty message text")
-            return
-
-        direction = (
-            "outgoing" if type_webhook.startswith("outgoing") else "incoming"
-        )
-        is_self_chat = chat_id == _get_self_chat_id()
-        chat_label = "SELF-CHAT" if is_self_chat else f"chat {chat_id}"
-
-        logger.info("=" * 60)
-        logger.info(
-            "NEW MESSAGE | %s | direction: %s | sender: %s",
-            chat_label,
-            direction,
-            sender,
-        )
-        logger.info("Message text: %s", text)
-        logger.info("=" * 60)
-
-        result = process_message(chat_id, sender, direction, text)
-
-        if is_self_chat and direction == "outgoing" and result not in ("ERROR", ""):
-            send_message(chat_id, f"{BOT_PREFIX}{result}")
-
+        result = process_message(user_id, chat_id, sender, direction, text)
     except Exception:
-        logger.exception("Error handling notification")
+        logger.exception("Agent error for user %s, chat %s", user_id, chat_id)
+        return
+
+    if is_self_chat and direction == "outgoing" and result not in ("ERROR", ""):
+        send_message(user_id, chat_jid, f"{BOT_PREFIX}{result}")

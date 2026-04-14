@@ -6,51 +6,59 @@ from bson import ObjectId
 from database import get_events_collection, get_pending_confirmations_collection
 
 
-def create_event(event_data: dict) -> str:
+def create_event(user_id: str, event_data: dict) -> str:
     collection = get_events_collection()
+    event_data["user_id"] = user_id
     event_data["created_at"] = datetime.utcnow()
     event_data["updated_at"] = datetime.utcnow()
     result = collection.insert_one(event_data)
     return str(result.inserted_id)
 
 
-def get_event_by_id(event_id: str) -> Optional[dict]:
+def get_event_by_id(user_id: str, event_id: str) -> Optional[dict]:
     collection = get_events_collection()
-    return collection.find_one({"_id": ObjectId(event_id)})
+    return collection.find_one({"_id": ObjectId(event_id), "user_id": user_id})
 
 
-def update_event_status(event_id: str, status: str) -> bool:
+def update_event_status(user_id: str, event_id: str, status: str) -> bool:
     collection = get_events_collection()
     result = collection.update_one(
-        {"_id": ObjectId(event_id)},
+        {"_id": ObjectId(event_id), "user_id": user_id},
         {"$set": {"status": status, "updated_at": datetime.utcnow()}},
     )
     return result.modified_count > 0
 
 
 def get_events_by_date_range(
-    start_date: str, end_date: str, status: Optional[str] = "confirmed"
+    user_id: str, start_date: str, end_date: str, status: Optional[str] = "confirmed"
 ) -> List[dict]:
     collection = get_events_collection()
-    query: dict = {"date": {"$gte": start_date, "$lte": end_date}}
+    query: dict = {"user_id": user_id, "date": {"$gte": start_date, "$lte": end_date}}
     if status:
         query["status"] = status
     return list(collection.find(query).sort("date", 1))
 
 
-def get_pending_events_for_chat(chat_id: str) -> List[dict]:
+def get_pending_events_for_chat(user_id: str, chat_id: str) -> List[dict]:
     collection = get_events_collection()
-    return list(collection.find({"chat_id": chat_id, "status": "pending"}))
+    return list(
+        collection.find({"user_id": user_id, "chat_id": chat_id, "status": "pending"})
+    )
 
 
-def get_all_active_events() -> List[dict]:
+def get_all_active_events(user_id: str) -> List[dict]:
     collection = get_events_collection()
-    return list(collection.find({"status": {"$in": ["pending", "confirmed"]}}))
+    return list(
+        collection.find({"user_id": user_id, "status": {"$in": ["pending", "confirmed"]}})
+    )
 
 
-def store_pending_cancellation(event_id: str, event_title: str, date: str, reason: str) -> str:
+def store_pending_cancellation(
+    user_id: str, event_id: str, event_title: str, date: str, reason: str
+) -> str:
     collection = get_pending_confirmations_collection()
     doc = {
+        "user_id": user_id,
         "event_id": event_id,
         "event_title": event_title,
         "date": date,
@@ -61,11 +69,11 @@ def store_pending_cancellation(event_id: str, event_title: str, date: str, reaso
     return str(result.inserted_id)
 
 
-def get_all_pending_cancellations() -> List[dict]:
+def get_all_pending_cancellations(user_id: str) -> List[dict]:
     collection = get_pending_confirmations_collection()
-    return list(collection.find().sort("created_at", 1))
+    return list(collection.find({"user_id": user_id}).sort("created_at", 1))
 
 
-def delete_pending_cancellation(event_id: str) -> None:
+def delete_pending_cancellation(user_id: str, event_id: str) -> None:
     collection = get_pending_confirmations_collection()
-    collection.delete_many({"event_id": event_id})
+    collection.delete_many({"user_id": user_id, "event_id": event_id})

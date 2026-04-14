@@ -32,35 +32,34 @@ def get_pending_confirmations_collection():
 
 
 def setup_database() -> None:
-    """Create collections and indexes on startup.
-
-    MongoDB only materializes a database when the first write occurs.
-    Creating indexes forces the collections (and the database) to exist
-    immediately, making it visible in Atlas right away.
-    """
+    """Create collections and indexes on startup."""
     db = get_database()
     existing = db.list_collection_names()
 
     if "events" not in existing:
         db.create_collection("events")
         logger.info("Created collection: events")
-    db["events"].create_index([("status", ASCENDING)])
-    db["events"].create_index([("date", ASCENDING)])
-    db["events"].create_index([("chat_id", ASCENDING)])
+    db["events"].create_index([("user_id", ASCENDING), ("status", ASCENDING)])
+    db["events"].create_index([("user_id", ASCENDING), ("date", ASCENDING)])
+    db["events"].create_index([("user_id", ASCENDING), ("chat_id", ASCENDING)])
 
     if "pending_confirmations" not in existing:
         db.create_collection("pending_confirmations")
         logger.info("Created collection: pending_confirmations")
-    db["pending_confirmations"].create_index([("event_id", ASCENDING)])
-    db["pending_confirmations"].create_index([("created_at", ASCENDING)])
+    db["pending_confirmations"].create_index([("user_id", ASCENDING), ("event_id", ASCENDING)])
+    db["pending_confirmations"].create_index([("user_id", ASCENDING), ("created_at", ASCENDING)])
 
-    # LangGraph MongoDBSaver uses these two collections for checkpointing.
     if "checkpoints" not in existing:
         db.create_collection("checkpoints")
         logger.info("Created collection: checkpoints")
     if "checkpoint_writes" not in existing:
         db.create_collection("checkpoint_writes")
         logger.info("Created collection: checkpoint_writes")
+
+    if "users" not in existing:
+        db.create_collection("users")
+        logger.info("Created collection: users")
+    db["users"].create_index([("user_id", ASCENDING)], unique=True)
 
     logger.info("Database setup complete — all collections and indexes ready.")
 

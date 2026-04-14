@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Connect WhatsApp — Schedule Agent{% endblock %}
+
+{% block head %}
+<style>
+  .connect-card {
+    text-align: center;
+    padding: 3rem 2rem;
+    max-width: 480px;
+    margin: 0 auto;
+  }
+  .connect-card h2 {
+    margin-bottom: .5rem;
+    font-size: 1.3rem;
+  }
+  .connect-card p {
+    color: var(--muted);
+    margin-bottom: 2rem;
+    font-size: .9rem;
+    line-height: 1.5;
+  }
+  #qr-area {
+    min-height: 280px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 1.5rem;
+  }
+  #qr-area img {
+    border-radius: 12px;
+    background: #fff;
+    padding: 12px;
+  }
+  .spinner {
+    width: 40px; height: 40px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #status-msg {
+    font-size: .9rem;
+    color: var(--muted);
+    min-height: 1.4em;
+  }
+  #status-msg.success { color: var(--accent); font-weight: 600; }
+  #status-msg.error   { color: var(--danger); font-weight: 600; }
+</style>
+{% endblock %}
+
+{% block content %}
+<header>
+  <h1><span>WA</span> Schedule Agent</h1>
+  <a href="/" class="btn btn-primary" style="background:var(--surface);color:var(--text);border:1px solid var(--border)">Back to Dashboard</a>
+</header>
+
+<div class="card connect-card">
+  <h2>Connect your WhatsApp</h2>
+  <p>
+    Scan the QR code below with your phone:<br>
+    WhatsApp &rarr; Settings &rarr; Linked Devices &rarr; Link a Device
+  </p>
+  <div id="qr-area"><div class="spinner"></div></div>
+  <div id="status-msg">Initializing session&hellip;</div>
+</div>
+
+<script>
+(async () => {
+  const qrArea  = document.getElementById('qr-area');
+  const status  = document.getElementById('status-msg');
+
+  const res = await fetch('/api/connect', {method: 'POST'});
+  if (!res.ok) { status.textContent = 'Failed to create session.'; status.className = 'error'; return; }
+  const {session_id} = await res.json();
+
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/qr/${session_id}`);
+
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'qr') {
+      qrArea.innerHTML = `<img src="${msg.data}" alt="QR Code" width="260" height="260">`;
+      status.textContent = 'Scan this QR code with WhatsApp';
+      status.className = '';
+    } else if (msg.type === 'connected') {
+      status.textContent = 'Connected successfully! Redirecting\u2026';
+      status.className = 'success';
+      setTimeout(() => { location.href = '/'; }, 1500);
+    } else if (msg.type === 'error') {
+      status.textContent = msg.data || 'Connection error.';
+      status.className = 'error';
+    } else if (msg.type === 'timeout') {
+      status.textContent = 'QR code expired. Please reload the page.';
+      status.className = 'error';
+    }
+  };
+
+  ws.onerror = () => { status.textContent = 'WebSocket error.'; status.className = 'error'; };
+  ws.onclose = () => { if (!status.classList.contains('success')) { status.textContent = 'Connection closed.'; } };
+})();
+</script>
+{% endblock %}

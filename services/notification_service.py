@@ -1,14 +1,12 @@
-from config import USER_PHONE_NUMBER
-from services.greenapi_service import send_message
+import logging
+
+from services.whatsapp_service import send_message
+
+logger = logging.getLogger(__name__)
 
 BOT_PREFIX = "\U0001f916 "
 
 
-def get_self_chat_id() -> str:
-    return f"{USER_PHONE_NUMBER}@c.us"
-
-
-def notify_user(message: str) -> dict:
-    chat_id = get_self_chat_id()
+def notify_user(user_id: str, message: str) -> bool:
     prefixed = f"{BOT_PREFIX}{message}"
-    return send_message(chat_id, prefixed)
+    return send_message(user_id, user_id, prefixed)

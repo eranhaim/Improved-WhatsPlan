@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — WhatsApp Schedule Agent{% endblock %}
+
+{% block content %}
+<header>
+  <h1><span>WA</span> Schedule Agent</h1>
+  <a href="/connect" class="btn btn-primary">+ Connect WhatsApp</a>
+</header>
+
+<div class="card">
+  {% if sessions %}
+  <table>
+    <thead>
+      <tr>
+        <th>Phone</th>
+        <th>Status</th>
+        <th>Connected Since</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in sessions %}
+      <tr>
+        <td>{{ s.phone }}</td>
+        <td>
+          {% if s.status == "connected" %}
+            <span class="badge badge-green">Connected</span>
+          {% else %}
+            <span class="badge badge-gray">Disconnected</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if s.connected_at %}
+            {{ s.connected_at.strftime('%Y-%m-%d %H:%M') }}
+          {% else %}
+            —
+          {% endif %}
+        </td>
+        <td style="text-align:right">
+          {% if s.status == "connected" %}
+            <button class="btn btn-danger" onclick="disconnectSession('{{ s.user_id }}')">
+              Disconnect
+            </button>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="text-align:center;color:var(--muted);padding:2rem 0;">
+    No sessions yet. Click <strong>Connect WhatsApp</strong> to get started.
+  </p>
+  {% endif %}
+</div>
+
+<script>
+async function disconnectSession(userId) {
+  if (!confirm('Disconnect this WhatsApp session?')) return;
+  const res = await fetch(`/api/sessions/${userId}/disconnect`, {method:'POST'});
+  if (res.ok) location.reload();
+  else alert('Failed to disconnect.');
+}
+</script>
+{% endblock %}

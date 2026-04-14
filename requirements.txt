@@ -1,4 +1,4 @@
-whatsapp-api-client-python
+neonize
 langchain
 langchain-openai
 langchain-mongodb
@@ -9,3 +9,8 @@ pymongo
 pydantic
 python-dotenv
 python-dateutil
+fastapi
+uvicorn[standard]
+jinja2
+websockets
+segno

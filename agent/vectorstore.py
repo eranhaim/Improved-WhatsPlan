@@ -11,11 +11,15 @@ from config import FAISS_INDEX_PATH, OPENAI_API_KEY
 logger = logging.getLogger(__name__)
 
 _embeddings = OpenAIEmbeddings(api_key=OPENAI_API_KEY)
-_vectorstore: Optional[FAISS] = None
+
+_vectorstores: dict[str, FAISS] = {}
+
+
+def _user_index_path(user_id: str) -> str:
+    return os.path.join(FAISS_INDEX_PATH, user_id)
 
 
 def _event_to_document(event: dict) -> Document:
-    """Convert a MongoDB event dict into a LangChain Document for embedding."""
     parts = [event.get("title", "Untitled Event")]
     if event.get("description"):
         parts.append(f"Description: {event['description']}")
@@ -39,50 +43,46 @@ def _event_to_document(event: dict) -> Document:
     )
 
 
-def rebuild_vectorstore(events: List[dict]) -> FAISS:
-    """Full rebuild: embed all active events and create a fresh FAISS index."""
-    global _vectorstore
-
+def rebuild_vectorstore(user_id: str, events: List[dict]) -> FAISS:
+    """Full rebuild: embed all active events and create a fresh per-user FAISS index."""
     if not events:
-        _vectorstore = FAISS.from_texts(
+        vs = FAISS.from_texts(
             ["No events scheduled yet."],
             _embeddings,
             metadatas=[{"event_id": "placeholder"}],
         )
     else:
         documents = [_event_to_document(e) for e in events]
-        _vectorstore = FAISS.from_documents(documents, _embeddings)
+        vs = FAISS.from_documents(documents, _embeddings)
 
-    os.makedirs(FAISS_INDEX_PATH, exist_ok=True)
-    _vectorstore.save_local(FAISS_INDEX_PATH)
-    logger.info("FAISS vectorstore rebuilt with %d events", len(events))
-    return _vectorstore
+    path = _user_index_path(user_id)
+    os.makedirs(path, exist_ok=True)
+    vs.save_local(path)
+    _vectorstores[user_id] = vs
+    logger.info("FAISS vectorstore rebuilt for user %s with %d events", user_id, len(events))
+    return vs
 
 
-def load_vectorstore() -> Optional[FAISS]:
-    """Load an existing FAISS index from disk into memory."""
-    global _vectorstore
-    index_file = os.path.join(FAISS_INDEX_PATH, "index.faiss")
+def load_vectorstore(user_id: str) -> Optional[FAISS]:
+    path = _user_index_path(user_id)
+    index_file = os.path.join(path, "index.faiss")
     if os.path.exists(index_file):
-        _vectorstore = FAISS.load_local(
-            FAISS_INDEX_PATH, _embeddings, allow_dangerous_deserialization=True
-        )
-        logger.info("FAISS vectorstore loaded from disk")
-        return _vectorstore
+        vs = FAISS.load_local(path, _embeddings, allow_dangerous_deserialization=True)
+        _vectorstores[user_id] = vs
+        logger.info("FAISS vectorstore loaded for user %s", user_id)
+        return vs
     return None
 
 
-def get_vectorstore() -> Optional[FAISS]:
-    """Return the in-memory FAISS instance, loading from disk if needed."""
-    global _vectorstore
-    if _vectorstore is None:
-        load_vectorstore()
-    return _vectorstore
+def get_vectorstore(user_id: str) -> Optional[FAISS]:
+    vs = _vectorstores.get(user_id)
+    if vs is None:
+        vs = load_vectorstore(user_id)
+    return vs
 
 
-def search(query: str, k: int = 5) -> List[Document]:
-    """Semantic similarity search over the event knowledge base."""
-    vs = get_vectorstore()
+def search(user_id: str, query: str, k: int = 5) -> List[Document]:
+    vs = get_vectorstore(user_id)
     if vs is None:
         return []
     results = vs.similarity_search(query, k=k)

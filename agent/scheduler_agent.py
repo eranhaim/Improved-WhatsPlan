@@ -5,6 +5,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from langgraph.checkpoint.mongodb import MongoDBSaver
 
+from context import current_user_id
 from database import get_client
 from agent.prompts import get_system_prompt
 from agent.tools import (
@@ -14,7 +15,7 @@ from agent.tools import (
     get_pending_events,
     get_schedule,
     search_events,
-    notify_user,
+    notify_user_tool,
     request_cancellation_confirmation,
     get_pending_cancellations,
 )
@@ -29,7 +30,7 @@ ALL_TOOLS = [
     get_pending_events,
     get_schedule,
     search_events,
-    notify_user,
+    notify_user_tool,
     request_cancellation_confirmation,
     get_pending_cancellations,
 ]
@@ -66,15 +67,16 @@ def get_agent():
 
 
 def process_message(
-    chat_id: str, sender: str, direction: str, text: str
+    user_id: str, chat_id: str, sender: str, direction: str, text: str
 ) -> str:
     """Process a single WhatsApp message through the agent.
 
-    Returns the agent's textual output (used for self-chat replies).
-    Each chat_id maps to its own conversation thread in MongoDB via the checkpointer.
+    Thread ID is user_id:chat_id so each user+chat pair gets isolated memory.
     """
+    current_user_id.set(user_id)
     agent = get_agent()
 
+    thread_id = f"{user_id}:{chat_id}"
     formatted_input = (
         f"[CHAT: {chat_id}] [DIRECTION: {direction}] [SENDER: {sender}]\n"
         f"{text}"
@@ -83,18 +85,19 @@ def process_message(
     try:
         result = agent.invoke(
             {"messages": [HumanMessage(content=formatted_input)]},
-            config={"configurable": {"thread_id": chat_id}},
+            config={"configurable": {"thread_id": thread_id}},
         )
         _log_agent_decisions(result["messages"])
         last_message = result["messages"][-1]
         return last_message.content
     except Exception as e:
-        logger.error("Agent error for chat %s: %s", chat_id, e, exc_info=True)
+        logger.error(
+            "Agent error for user %s, chat %s: %s", user_id, chat_id, e, exc_info=True
+        )
         return "ERROR"
 
 
 def _log_agent_decisions(messages: list) -> None:
-    """Walk the agent's message list and log every tool call and its result."""
     tool_calls_found = []
 
     for msg in messages:
@@ -111,10 +114,7 @@ def _log_agent_decisions(messages: list) -> None:
                 )
 
         if isinstance(msg, ToolMessage):
-            logger.info(
-                "TOOL RESULT    | %s",
-                msg.content[:200],
-            )
+            logger.info("TOOL RESULT    | %s", msg.content[:200])
 
     if not tool_calls_found:
         logger.info("AGENT DECISION | No action taken (no tools called)")
